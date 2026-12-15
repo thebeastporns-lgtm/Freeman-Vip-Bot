@@ -1,0 +1,233 @@
+import logging
+import os
+import threading
+import asyncio
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    ApplicationBuilder,
+    ContextTypes,
+    CommandHandler,
+    CallbackQueryHandler,
+    MessageHandler,
+    filters,
+)
+from telegram.error import BadRequest
+
+# ==============================================================================
+# ⚙️ FREEMAN VIP BOT CONFIGURATION
+# ==============================================================================
+BOT_TOKEN = "9157032039:AAHwbOVb1hkbfV9jZ_ShxSSF4aiMeW0qGaY"
+PRIVATE_STORAGE_ID = -1006017365952
+BANNER_IMAGE = "AgACAgUAAxkBAAMDan7onZs6va2oc5n5hz3eiVgVHl0AAnYSaxsr-PlXhID1PbDIDc0BAAMCAAN5AAM9BA"
+
+# VIP Paid Channel Configuration (Bot ကို ထို VIP Channel ထဲတွင် Admin ခန့်ထားရပါမည်)
+VIP_CHANNEL = {
+    "id": -1004463952817,          # သင့် VIP Paid Channel ID ထည့်ပါ
+    "url": "https://t.me/+btKk8130OLU0NWFl"  # VIP Channel Link / Invite Link ထည့်ပါ
+}
+
+# Optional: Admin User IDs (လိုအပ်ပါက သင့် Telegram ID ထည့်နိုင်သည်)
+ADMIN_IDS = [2043111276]
+# ==============================================================================
+
+# --- SERVER (Keep-Alive for Hosting) ---
+class SimpleHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Freeman VIP Bot is alive!")
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
+
+def start_server():
+    port = int(os.environ.get("PORT", 8080))
+    server = HTTPServer(("0.0.0.0", port), SimpleHandler)
+    server.serve_forever()
+
+
+threading.Thread(target=start_server, daemon=True).start()
+
+# --- BOT LOGIC ---
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+
+
+async def check_vip_membership(user_id: int, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """VIP Paid Channel ထဲတွင် ဝင်ထားခြင်း ရှိ/မရှိ စစ်ဆေးခြင်း"""
+    try:
+        member = await context.bot.get_chat_member(
+            chat_id=VIP_CHANNEL["id"],
+            user_id=user_id,
+        )
+        return member.status in ["member", "administrator", "creator"]
+    except BadRequest:
+        logging.error(f"Bot is not admin or invalid VIP channel ID: {VIP_CHANNEL['id']}")
+        return False
+    except Exception as e:
+        logging.error(f"Membership check error: {e}")
+        return False
+
+
+def get_vip_home_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("👑 VIP Channel ဝင်ရန်", url=VIP_CHANNEL["url"])]
+    ])
+
+
+def get_vip_verify_keyboard(token: str):
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("👑 VIP Channel ဝင်ရန် နှိပ်ပါ", url=VIP_CHANNEL["url"])],
+        [InlineKeyboardButton("✅ ဝင်ပြီးပါပြီ (Try Again)", callback_data=f"checkvip_{token}")]
+    ])
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    user_id = user.id
+    args = context.args
+    token = args[0] if args else "home"
+
+    # /start သက်သက် နှိပ်လျှင်
+    if token == "home":
+        is_vip = await check_vip_membership(user_id, context)
+        status_text = "✅ VIP Member အဖြစ် အတည်ပြုပြီး" if is_vip else "🔒 VIP Member မဟုတ်သေးပါ"
+
+        home_caption = (
+            f"မင်္ဂလာပါ {user.first_name}! 👑\n\n"
+            f"ကျွန်တော်ကတော့ **Freeman VIP Bot** ဖြစ်ပါတယ် 🎬\n"
+            f"VIP Series များကို သီးသန့်ကြည့်ရှုရန် VIP Channel Member ဖြစ်ရန် လိုအပ်ပါတယ်။\n\n"
+            f"လက်ရှိအခြေအနေ: {status_text}"
+        )
+        try:
+            await update.message.reply_photo(
+                photo=BANNER_IMAGE,
+                caption=home_caption,
+                reply_markup=get_vip_home_keyboard(),
+                parse_mode="Markdown",
+            )
+        except Exception:
+            await update.message.reply_text(
+                home_caption,
+                reply_markup=get_vip_home_keyboard(),
+                parse_mode="Markdown",
+            )
+        return
+
+    # Series / Episode link ဖြင့် ဝင်လာလျှင် VIP Membership စစ်မည်
+    if not await check_vip_membership(user_id, context):
+        vip_caption = (
+            "🔒 **VIP Series သီးသန့်ဝန်ဆောင်မှု**\n\n"
+            "ဤ Series / Episode ကို ကြည့်ရှုရန်အတွက် **Freeman VIP Channel** ထဲတွင် "
+            "Member ဝင်ထားရန် လိုအပ်ပါသည်။\n\n"
+            "VIP Channel ဝင်ပြီးပါက အောက်က **Try Again** ခလုတ်ကို နှိပ်ပေးပါ 👑✨"
+        )
+        try:
+            await update.message.reply_photo(
+                photo=BANNER_IMAGE,
+                caption=vip_caption,
+                reply_markup=get_vip_verify_keyboard(token),
+                parse_mode="Markdown",
+            )
+        except Exception:
+            await update.message.reply_text(
+                vip_caption,
+                reply_markup=get_vip_verify_keyboard(token),
+                parse_mode="Markdown",
+            )
+        return
+
+    # VIP ဖြစ်ပါက ဖိုင်ပို့မည်
+    await send_file(update, context, token)
+
+
+async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    data = query.data
+
+    if data.startswith("checkvip_"):
+        token = data.split("_", 1)[1]
+        user_id = query.from_user.id
+
+        if await check_vip_membership(user_id, context):
+            await query.answer("✅ VIP အတည်ပြုပြီးပါပြီ!", show_alert=False)
+            try:
+                await query.delete_message()
+            except Exception:
+                pass
+            await send_file(update, context, token)
+        else:
+            await query.answer(
+                "❌ VIP Channel ထဲ မဝင်ရသေးပါ! အရင် Join ပြီးမှ ပြန်နှိပ်ပါ။",
+                show_alert=True,
+            )
+
+
+async def send_file(update: Update, context: ContextTypes.DEFAULT_TYPE, message_id: str):
+    chat_id = update.effective_chat.id
+    try:
+        if "-" in message_id:
+            start_str, end_str = message_id.split("-", 1)
+            start_msg = int(start_str)
+            end_msg = int(end_str)
+            if start_msg > end_msg:
+                start_msg, end_msg = end_msg, start_msg
+
+            sent_count = 0
+            for msg in range(start_msg, end_msg + 1):
+                try:
+                    await context.bot.copy_message(
+                        chat_id=chat_id,
+                        from_chat_id=PRIVATE_STORAGE_ID,
+                        message_id=msg,
+                        protect_content=True,
+                    )
+                    sent_count += 1
+                    await asyncio.sleep(0.5)
+                except Exception:
+                    continue
+
+            if sent_count == 0:
+                await context.bot.send_message(
+                    chat_id=chat_id,
+                    text="❌ ဖိုင်များကို ရှာမတွေ့ပါ သို့မဟုတ် ပျက်နေပါသည်။ Admin ကို ဆက်သွယ်ပါ။",
+                )
+        else:
+            await context.bot.copy_message(
+                chat_id=chat_id,
+                from_chat_id=PRIVATE_STORAGE_ID,
+                message_id=int(message_id),
+                protect_content=True,
+            )
+    except ValueError:
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="❌ Link ID မမှန်ကန်ပါ။ Admin ကို ဆက်သွယ်ပါ။",
+        )
+    except Exception:
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="❌ ဖိုင်ပျက်နေပါသည် Admin အား ဆက်သွယ်ပါ!",
+        )
+
+
+async def get_photo_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message and update.message.photo:
+        await update.message.reply_text(
+            f"ID: `{update.message.photo[-1].file_id}`",
+            parse_mode="Markdown",
+        )
+
+
+if __name__ == "__main__":
+    application = ApplicationBuilder().token(BOT_TOKEN).build()
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CallbackQueryHandler(button_click))
+    application.add_handler(MessageHandler(filters.PHOTO, get_photo_id))
+    print("Freeman VIP Bot is running...")
+    application.run_polling()
